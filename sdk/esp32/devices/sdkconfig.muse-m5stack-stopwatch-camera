@@ -1,0 +1,4 @@
+# M5Stack StopWatch external Grove UART camera (AtomS3R-CAM).
+# Build with: MUSE_CAMERA=1 tools/muse/board.sh build stopwatch
+CONFIG_MUSE_STOPWATCH_GROVE_CAMERA=y
+CONFIG_MUSE_PHOTO_NOTES=y
