@@ -37,7 +37,8 @@
 | 黄 | G11（TX） | → | G1（RX） | StopWatch → カメラ（制御コマンド） |
 
 > **カメラ側（AtomS3R-CAM）のファームウェアについて**
-> StopWatch 側のドライバ（`sdk/esp32/components/muse/boards/stopwatch_camera.c`）は、AtomS3R-CAM と **UART1 / 921600 bps** で通信します。
+> このリポジトリの `camera-fw/atoms3r-cam-uart/` に、AtomS3R-CAM 側のソースコードとビルド済みバイナリ（`camera-fw/prebuilt/atoms3r-cam-uart.bin`）を同梱しています。
+> StopWatch 側のドライバ（`sdk/esp32/components/muse/boards/stopwatch_camera.c`）と **UART1 / 921600 bps** で通信します：
 > - パケットヘッダ: `0xAA 0x55` + CRC16-CCITT
 > - コマンド（StopWatch → カメラ）: `0x01 PING` / `0x02 PREVIEW_ON` / `0x03 PREVIEW_OFF` / `0x04 CAPTURE`
 > - レスポンス（カメラ → StopWatch）: `0x01 PREVIEW_JPEG` / `0x02 STILL_JPEG` / `0x81 READY` / `0x82 ERROR`
@@ -115,6 +116,23 @@ python -m esptool --chip esp32s3 -p "$PORT" -b 460800 \
 ```
 
 > **初めて StopWatch に書き込む場合**（ブートローダーやパーティションテーブルが未書き込みの個体）は、初回のみ `idf.py -B build-stopwatch-ble-face-camera -p "$PORT" flash` で全体を書き込んでください。2 回目以降は上記の `0x20000` のみ書き込みで設定を維持したまま更新できます。
+
+### 4. カメラ側（AtomS3R-CAM）のビルド・書き込み手順
+AtomS3R-CAM を USB-C で PC に接続し、ソースからビルド＆書き込みします：
+
+```bash
+cd camera-fw/atoms3r-cam-uart
+idf.py set-target esp32s3
+idf.py build
+idf.py -p "$PORT" flash
+```
+
+すでにブートローダー等が書き込まれている AtomS3R-CAM のアプリ領域（`0x10000`）だけを更新したい場合は、同梱のビルド済みバイナリも使えます：
+```bash
+python -m esptool --chip esp32s3 -p "$PORT" -b 460800 \
+  --before default-reset --after hard-reset write-flash \
+  0x10000 camera-fw/prebuilt/atoms3r-cam-uart.bin
+```
 
 ---
 
