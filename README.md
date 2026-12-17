@@ -1,35 +1,141 @@
 # PupuCharm
 
-M5Stack StopWatch（ESP32-S3 / 466×466 円形 OLED）＋ Grove UART カメラ（AtomS3R-CAM）向けのカスタム **Muse Gadget SDK** ファームウェアです。
+**M5Stack StopWatch**（ESP32-S3 / 466×466 円形 OLED）と **AtomS3R-CAM**（Grove UART 接続カメラ）を組み合わせて、**BLE（Bluetooth）だけで音声会話・カメラ撮影＆写真送信・リアルタイム字幕表示**ができるカスタム **Muse Gadget SDK** ファームウェアです。
 
-## 主な特徴
-- **BLE 優先（`ble-only` / `video-ble`）**: 内部 RAM と PSRAM を安定確保した省電力構成
-- **リアルタイム字幕ストリーミング**: 発話・写真送信時に `POST /chat/subscribe`（NDJSON）をオンデマンド購読し、返事テキストの差分をリアルタイムで順次表示（字幕 12 秒維持・高速スクロール対応）
-- **Grove カメラ撮影 & BLE 写真送信**:
-  - **通常画面**: 青 1 回＝ミュート / 青 長押し（0.5 秒）＝カメラ起動 / 黄＝ボイス
-  - **カメラ画面**: 青 1 回＝撮影・撮り直し / 青 長押し（0.5 秒）＝写真のみ BLE 送信してホームへ戻る / 黄 長押し（0.5 秒）＝キャンセルして閉じる
-- **アバター**: デフォルトのアバターを設定済み。導入時に自分好みのドット絵アバターへ差し替え可能（`sdk/esp32/components/muse/avatar/muse_pixel.c`）
+---
 
-## AI エージェントを使った導入
-このリポジトリには [AGENTS.md](./AGENTS.md) を同梱しています。
-Claude Code / Codex / Antigravity / T3 Code などの AI エージェントに「PupuCharm をビルドして書き込んで」と頼むと、**ビルド前に「アバターをデフォルトのままにするか、カスタマイズするか」を自動で質問**してからセットアップしてくれます。
+## できること
 
-## ビルド手順（ESP-IDF v6.0.3）
+- **BLE 優先の安定動作（`ble-only` / `video-ble`）**
+  - ESP32-S3 で Wi-Fi と BLE オーディオを同時稼働させると内部 RAM が枯渇するため、BLE 専用構成で PSRAM 2MB 以上・内部 RAM を安定確保しています。
+- **リアルタイム字幕ストリーミング（ラグ解消）**
+  - 黄色ボタンで話しかけたときや写真送信後に、`mg.session`（BLE デバイスセッション）経由で `POST /chat/subscribe`（NDJSON）をオンデマンド購読し、AI の返事テキストをリアルタイムで順次表示します。
+  - 待機時は購読を閉じるためバッテリー消費を抑えます。字幕は 12 秒間表示を維持し、読みやすく高速スクロールします。
+- **Grove カメラ撮影 & BLE 写真送信**
+  - 使うときだけ StopWatch 側の M5PM1 5V 昇圧（`PMIC_PWR_5V_OUT`）で AtomS3R-CAM に給電してライブプレビューを表示します。
+  - 撮影した写真は BLE 経由で `POST /chat/stream` に直接送信し、通話に入らずホームへ戻ります（ステータス表示：`Sending photo...` → `Photo sent` / `Photo failed`）。
+- **ドット絵アバター対応（デフォルト同梱・カスタマイズ自由）**
+  - 初期状態ではデフォルトのアバターが表示されます。
+  - `sdk/esp32/components/muse/avatar/muse_pixel.c` を配置することで、自分好みのドット絵アニメーションアバターに差し替えできます。
+
+---
+
+## 必要なハードウェアと配線
+
+### 用意するもの
+1. **M5Stack StopWatch**（ESP32-S3, 466×466 円形 OLED）
+2. **AtomS3R-CAM**（カメラモジュール）※後述の UART カメラファームウェアを書き込み済みのもの
+3. **Grove HY2.0-4P ケーブル**（標準の 1:1 ストレートケーブル）
+4. **USB-C ケーブル**（PC との接続・書き込み用）
+
+### 配線（Grove HY2.0-4P ケーブル 1 本で接続）
+| Grove 線色 | StopWatch 側 | 方向 | AtomS3R-CAM 側 | 役割 |
+|---|---|---|---|---|
+| 黒 | GND | ↔ | GND | グラウンド |
+| 赤 | 5V（M5PM1 昇圧） | → | 5V | カメラ電源（カメラ起動時のみ ON） |
+| 白 | G10（RX） | ← | G2（TX） | カメラ → StopWatch（JPEG 受信） |
+| 黄 | G11（TX） | → | G1（RX） | StopWatch → カメラ（制御コマンド） |
+
+> **カメラ側（AtomS3R-CAM）のファームウェアについて**
+> StopWatch 側のドライバ（`sdk/esp32/components/muse/boards/stopwatch_camera.c`）は、AtomS3R-CAM と **UART1 / 921600 bps** で通信します。
+> - パケットヘッダ: `0xAA 0x55` + CRC16-CCITT
+> - コマンド（StopWatch → カメラ）: `0x01 PING` / `0x02 PREVIEW_ON` / `0x03 PREVIEW_OFF` / `0x04 CAPTURE`
+> - レスポンス（カメラ → StopWatch）: `0x01 PREVIEW_JPEG` / `0x02 STILL_JPEG` / `0x81 READY` / `0x82 ERROR`
+>
+> ※カメラを使わない場合でも、StopWatch 単体で音声会話・リアルタイム字幕・アバター機能はそのまま動作します。
+
+---
+
+## ボタン操作
+
+カメラ関連は **青ボタン**、ボイス関連は **黄ボタン** に統一しています。
+
+### 通常画面
+| 操作 | 動作 |
+|---|---|
+| **青 1 回押し** | ミュート（スピーカー ON / OFF） |
+| **青 長押し（0.5 秒）** | カメラ起動 |
+| **黄 ボタン** | ボイス会話（Push-to-Talk） |
+
+### カメラ画面
+| 操作 | 動作 |
+|---|---|
+| **青 1 回押し** | 撮影（静止画プレビュー固定）／撮影後にもう 1 回で撮り直し |
+| **青 長押し（0.5 秒）** | 撮影した写真を BLE で送信してホームに戻る |
+| **黄 長押し（0.5 秒）** | 送信せずにカメラを閉じる（キャンセル） |
+
+---
+
+## かんたん導入（AI エージェントを使う場合・おすすめ）
+
+このリポジトリには AI エージェント向けの導入ガイド（[AGENTS.md](./AGENTS.md) / [CLAUDE.md](./CLAUDE.md)）を同梱しています。
+
+Claude Code / Codex / Antigravity / T3 Code などの AI ツールでこのリポジトリを開き、次のように伝えるだけでセットアップできます：
+
+> 「このリポジトリの PupuCharm をビルドして、USB 接続した M5Stack StopWatch に書き込んでください」
+
+ビルド前に AI から **「アバターをデフォルトのままにしますか？それともカスタマイズしますか？」** と自動で質問されるので、好みに合わせて選んでください。
+
+---
+
+## 手動でのビルド・書き込み手順
+
+### 1. 前提環境
+- **ESP-IDF v6.0.3**（ターゲット: `esp32s3`）
+- `cmake`, `ninja`, `esptool`
+
+```bash
+# ESP-IDF v6.0.3 の環境を有効化
+. ~/esp/esp-idf/export.sh
+```
+
+### 2. ビルド
 ```bash
 cd sdk/esp32
 printf 'CONFIG_MUSE_AVATAR_FACE=y\n# CONFIG_MUSE_AVATAR_SYNC is not set\n' > /tmp/muse-ble-face-frag.sdkconfig
+
 idf.py -B build-stopwatch-ble-face-camera -DIDF_TARGET=esp32s3 \
   -DSDKCONFIG=build-stopwatch-ble-face-camera/sdkconfig \
   -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-m5stack-stopwatch;devices/sdkconfig.muse-video-ble;devices/sdkconfig.muse-m5stack-stopwatch-video-ble;devices/sdkconfig.muse-m5stack-stopwatch-camera;/tmp/muse-ble-face-frag.sdkconfig" \
   build
 ```
 
-## 書き込み手順（NVS・ペアリング保持）
-すでにペアリング済みの StopWatch に書き込む場合は、**`0x20000`（`ota_0`）のみ**書き込みます：
+ビルドが成功すると `build-stopwatch-ble-face-camera/muse-gadget.bin` が生成されます。
+
+### 3. 書き込み（NVS・ペアリング保持）
+すでに Muse アプリとペアリング済みの StopWatch に書き込む場合は、NVS（`0x11000`）やペアリング情報・SDK トークンを消さないよう、**`0x20000`（`ota_0`）のみ**書き込みます：
+
 ```bash
+# macOS の例（Linux の場合は /dev/ttyACM0 等に置き換え）
 PORT=$(ls /dev/cu.usbmodem* | head -n 1)
 python -m esptool --chip esp32s3 -p "$PORT" -b 460800 \
   --before default-reset --after hard-reset write-flash \
   --flash-mode dio --flash-size keep --flash-freq 80m \
   0x20000 build-stopwatch-ble-face-camera/muse-gadget.bin
 ```
+
+> **初めて StopWatch に書き込む場合**（ブートローダーやパーティションテーブルが未書き込みの個体）は、初回のみ `idf.py -B build-stopwatch-ble-face-camera -p "$PORT" flash` で全体を書き込んでください。2 回目以降は上記の `0x20000` のみ書き込みで設定を維持したまま更新できます。
+
+---
+
+## アバターのカスタマイズ方法
+
+1. `sdk/esp32/components/muse/avatar/muse_pixel.c` を作成し、`muse_pixel.h` のインターフェース（`MUSE_PX_W` × `MUSE_PX_H`）を実装します。
+2. 上記のビルド手順で再ビルド・`0x20000` へ書き込みます。
+3. StopWatch の `Settings → Watch face` からドット絵アバターと静止画（`face.jpg`）を切り替えられます。
+
+---
+
+## 主な変更ファイル（ベース SDK からの差分）
+
+- `sdk/esp32/main/muse_glue.c`: BLE 経由の写真送信（`POST /chat/stream`）、オンデマンド字幕購読タスク（`POST /chat/subscribe`）
+- `sdk/esp32/components/muse/muse_subs.c` / `muse_subs.h` / `muse_subs_core.h`: リアルタイム字幕の直接追記・同一文面重複スキップ・字幕維持時間 12 秒／高速スクロール設定
+- `sdk/esp32/components/muse/muse_input.c`: カメラ時のボタン統一（青＝撮影・送信、黄長押し＝キャンセル）およびカメラ中の誤発火ガード
+- `sdk/esp32/components/muse/boards/stopwatch_camera.c` / `stopwatch_camera.h`: Grove UART カメラドライバ・プレビュー・シャッター・ガイド消去処理
+- `sdk/esp32/components/muse/muse_ui.c`: カメラ終了時のガイド確実消去と画面再描画
+
+---
+
+## ライセンス
+
+ベースとなっている Muse Gadget SDK のライセンス（`sdk/LICENSE`）に従います。
