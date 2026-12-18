@@ -2,6 +2,11 @@
 
 **M5Stack StopWatch**（ESP32-S3 / 466×466 円形 OLED）と **AtomS3R-CAM**（Grove UART 接続カメラ）を組み合わせて、**BLE（Bluetooth）だけで音声会話・カメラ撮影＆写真送信・リアルタイム字幕表示**ができるカスタム **Muse Gadget SDK** ファームウェアです。
 
+![PupuCharm（Muse Charmもどき）](images/pupucharm.jpg)
+
+ケース（StopWatch＋AtomS3R-CAM 用、3D プリント）のデータは MakerWorld で公開しています：
+https://makerworld.com/ja/models/3807624-m5stack-stopwatch-atoms3r-camkesu-3patsu
+
 ---
 
 ## できること
