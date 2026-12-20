@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "best_shot.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_camera.h"
@@ -169,9 +170,20 @@ static esp_err_t init_camera(void)
     return ESP_OK;
 }
 
-static void send_frame_jpeg(uint8_t pkt_type, uint8_t quality)
+static void send_frame_jpeg(uint8_t pkt_type, uint8_t quality, bool best_shot)
 {
-    camera_fb_t *fb = esp_camera_fb_get();
+    camera_fb_t selected;
+    camera_fb_t *fb;
+    if (best_shot) {
+        if (!best_shot_frame(pkt_type == PKT_STILL_JPEG, &selected)) {
+            /* A preview may simply be waiting for the next frame. */
+            if (pkt_type == PKT_STILL_JPEG) send_packet(PKT_ERROR, NULL, 0);
+            return;
+        }
+        fb = &selected;
+    } else {
+        fb = esp_camera_fb_get();
+    }
     if (!fb) {
         ESP_LOGW(TAG, "fb_get failed");
         send_packet(PKT_ERROR, NULL, 0);
@@ -181,9 +193,10 @@ static void send_frame_jpeg(uint8_t pkt_type, uint8_t quality)
     uint8_t *jpg = NULL;
     size_t jpg_len = 0;
     bool ok = frame2jpg(fb, quality, &jpg, &jpg_len);
-    esp_camera_fb_return(fb);
+    if (!best_shot) esp_camera_fb_return(fb);
 
-    if (!ok || !jpg || jpg_len == 0) {
+    if (!ok || !jpg || jpg_len < 4 || jpg[0] != 0xff || jpg[1] != 0xd8 ||
+        jpg[jpg_len - 2] != 0xff || jpg[jpg_len - 1] != 0xd9) {
         ESP_LOGW(TAG, "frame2jpg failed");
         free(jpg);
         send_packet(PKT_ERROR, NULL, 0);
@@ -192,11 +205,6 @@ static void send_frame_jpeg(uint8_t pkt_type, uint8_t quality)
 
     send_packet(pkt_type, jpg, (uint32_t)jpg_len);
     free(jpg);
-}
-
-static void capture_still_vga(void)
-{
-    send_frame_jpeg(PKT_STILL_JPEG, 85);
 }
 
 static bool poll_command(uint8_t *cmd_out, uint8_t *arg_out, int timeout_ms)
@@ -249,6 +257,8 @@ void app_main(void)
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 
     bool cam_ok = (init_camera() == ESP_OK);
+    bool best_shot = cam_ok && best_shot_init();
+    if (cam_ok && !best_shot) ESP_LOGW(TAG, "using single-frame capture");
     bool preview = false;
     bool got_cmd = false;
     int64_t last_ready_us = 0;
@@ -269,14 +279,18 @@ void app_main(void)
                 break;
             case CMD_PREVIEW_ON:
                 preview = cam_ok;
+                if (best_shot) best_shot_enable(true);
                 if (!cam_ok) send_packet(PKT_ERROR, NULL, 0);
                 break;
             case CMD_PREVIEW_OFF:
                 preview = false;
+                if (best_shot) best_shot_enable(false);
                 break;
             case CMD_CAPTURE:
                 if (cam_ok) {
-                    capture_still_vga();
+                    if (best_shot && !preview) best_shot_enable(true);
+                    send_frame_jpeg(PKT_STILL_JPEG, 85, best_shot);
+                    if (best_shot && !preview) best_shot_enable(false);
                 } else {
                     send_packet(PKT_ERROR, NULL, 0);
                 }
@@ -288,7 +302,7 @@ void app_main(void)
         }
 
         if (preview && cam_ok) {
-            send_frame_jpeg(PKT_PREVIEW_JPEG, 55);
+            send_frame_jpeg(PKT_PREVIEW_JPEG, 55, best_shot);
         } else if (!got_cmd) {
             int64_t now = esp_timer_get_time();
             if (now - last_ready_us >= 250000) {
